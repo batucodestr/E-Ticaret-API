@@ -11,6 +11,11 @@ class Product(models.Model):
     slug = models.SlugField()
     category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name='products')
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(stock__gte=0), name="stock_non_negative"),
+        ]
+
     def __str__(self):
         return self.name
     

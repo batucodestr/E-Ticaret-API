@@ -2,7 +2,7 @@ from rest_framework import generics, permissions, status, mixins
 from rest_framework.response import Response
 from rest_framework.exceptions import NotFound, ValidationError
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from .models import Card, CardItem
+from .models import Cart, CartItem
 from .serializers import AddToCartSerializer, CartSerializer, CartItemUpdateSerializer, EmptySerializer
 from .services import add_product_to_cart, get_cart_item_or_404, update_cart_item_quantity
 
@@ -26,7 +26,7 @@ class AddToCartView(generics.GenericAPIView):
         except ValidationError as e:
             return Response({'error': str(e.detail[0])}, status=status.HTTP_400_BAD_REQUEST)
 
-        cart = Card.objects.get(user=request.user)
+        cart = Cart.objects.get(user=request.user)
         serializer = CartSerializer(cart)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -42,7 +42,7 @@ class CartDetailView(generics.RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_object(self):
-        cart, _ = Card.objects.get_or_create(user=self.request.user)
+        cart, _ = Cart.objects.get_or_create(user=self.request.user)
         return cart
 
 @extend_schema_view(
@@ -74,7 +74,7 @@ class UpdateCartItemView(generics.GenericAPIView):
         cart_item = get_cart_item_or_404(pk, request.user)
         updated_item = update_cart_item_quantity(cart_item, quantity)
 
-        cart = Card.objects.get(user=request.user)
+        cart = Cart.objects.get(user=request.user)
         serializer = CartSerializer(cart)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -93,16 +93,16 @@ class DeleteCartItemView(generics.GenericAPIView):
     
     def delete(self, request, pk):
         try:
-            cart_item = CardItem.objects.get(pk=pk, card__user=request.user)
+            cart_item = CartItem.objects.get(pk=pk, cart__user=request.user)
             cart_item.delete()
 
-            cart = request.user.card
+            cart = request.user.cart
             return Response(
                 CartSerializer(cart, context={"request": request}).data,
                 status=status.HTTP_200_OK
             )
 
-        except CardItem.DoesNotExist:
+        except CartItem.DoesNotExist:
             raise NotFound('Cart item not found.')
 
 @extend_schema_view(
@@ -117,7 +117,7 @@ class ClearCartView(generics.GenericAPIView):
     serializer_class = EmptySerializer
 
     def delete(self, request):
-        cart = request.user.card
+        cart = request.user.cart
         cart.items.all().delete() 
         return Response(
             CartSerializer(cart, context={"request": request}).data,

@@ -2,10 +2,10 @@ from rest_framework import permissions, status, generics
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from drf_spectacular.utils import extend_schema
-from cards.services import get_cart_or_create
-from .services import create_order_from_card
+from carts.services import get_cart_or_create
+from .services import create_order_from_cart
 from .serializers import OrderSerializer, OrderStatusUpdateSerializer, OrderCreateRequestSerializer, OrderCreateResponseSerializer
-from core.utils import get_error_message
+from core.utils import get_error_message, get_client_ip
 from .models import Order
 
 @extend_schema(
@@ -22,32 +22,25 @@ class OrderCreateView(generics.CreateAPIView):
     serializer_class = OrderCreateRequestSerializer
 
     def create(self, request, *args, **kwargs):
-        delivery_address_id = request.data.get('delivery_address_id')
-        billing_address_id = request.data.get('billing_address_id')
-        card_data = request.data.get('card_data')
-        coupon_code = request.data.get('coupon_code')
-
-        if not delivery_address_id or not billing_address_id:
-            return Response({'error': 'Delivery and billing addresses are required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not card_data:
-            return Response({'error': 'Card data is required for payments'}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        data = serializer.validated_data
 
         cart = get_cart_or_create(request.user)
 
         try:
-            order, payment_result = create_order_from_card(
-                request.user, 
-                cart,
-                delivery_address_id,
-                billing_address_id,
-                card_data,
-                coupon_code
+            order, payment_result = create_order_from_cart(
+                user=request.user,
+                cart=cart,
+                delivery_address_id=data['delivery_address_id'],
+                billing_address_id=data['billing_address_id'],
+                card_data=data['card_data'],
+                client_ip=get_client_ip(request),
+                coupon_code=data.get('coupon_code'),
             )
         except ValidationError as e:
             return Response({'error': get_error_message(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': 'Unexpected error: ' + get_error_message(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response(
             {
@@ -83,10 +76,7 @@ class OrderDetailsView(generics.RetrieveAPIView):
 
     def get_queryset(self):
         return Order.objects.filter(user = self.request.user)
-    
-from rest_framework import generics, permissions
-from .models import Order
-from .serializers import OrderSerializer
+
 
 @extend_schema(
     summary="Tüm Siparişleri Listele (Admin)",

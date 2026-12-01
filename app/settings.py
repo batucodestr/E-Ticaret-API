@@ -22,9 +22,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get("SECRET_KEY")
+SECRET_KEY = os.environ["SECRET_KEY"]
 
-DEBUG = os.environ.get("DEBUG")
+DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
 ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "").split(",")
 
@@ -40,7 +40,7 @@ INSTALLED_APPS = [
     "categories",
     "comments",
     "users",
-    "cards",
+    "carts",
     "orders",
     "addresses",
     "payments",
@@ -226,6 +226,8 @@ AUTH_USER_MODEL = 'users.CustomUser'
 IYZICO_API_KEY = os.environ.get("IYZICO_API_KEY")
 IYZICO_SECRET_KEY = os.environ.get("IYZICO_SECRET_KEY")
 IYZICO_BASE_URL = os.environ.get("IYZICO_BASE_URL")
+# iyzico requires a buyer identity number; 11111111111 is the value iyzico accepts when the national ID is not collected.
+IYZICO_BUYER_IDENTITY_NUMBER = os.environ.get("IYZICO_BUYER_IDENTITY_NUMBER", "11111111111")
 
 # Upload
 MEDIA_URL = '/media/'

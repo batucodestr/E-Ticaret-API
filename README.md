@@ -183,10 +183,10 @@ Uygulama `http://127.0.0.1:8000/` adresinde çalışacaktır.
 
 | Metod | Endpoint | Yetki | Açıklama |
 |---|---|---|---|
-| `GET` | `/api/cards/` | Kullanıcı | Sepeti görüntüle |
-| `POST` | `/api/cards/add/` | Kullanıcı | Sepete ürün ekle |
-| `PUT` | `/api/cards/items/{item_id}/` | Kullanıcı | Ürün miktarını güncelle |
-| `DELETE` | `/api/cards/items/{item_id}/` | Kullanıcı | Ürünü sepetten çıkar |
+| `GET` | `/api/carts/` | Kullanıcı | Sepeti görüntüle |
+| `POST` | `/api/carts/add/` | Kullanıcı | Sepete ürün ekle |
+| `PUT` | `/api/carts/items/{item_id}/` | Kullanıcı | Ürün miktarını güncelle |
+| `DELETE` | `/api/carts/items/{item_id}/` | Kullanıcı | Ürünü sepetten çıkar |
 
 #### Siparişler
 
@@ -222,7 +222,7 @@ e-ticaret-api/
 ├── 📁 users/                    # Kullanıcı yönetimi
 ├── 📁 products/                 # Ürün yönetimi
 ├── 📁 categories/               # Kategori yönetimi
-├── 📁 cards/                    # Sepet yönetimi
+├── 📁 carts/                    # Sepet yönetimi
 ├── 📁 orders/                   # Sipariş yönetimi
 ├── 📁 comments/                 # Yorum sistemi
 ├── 📁 addresses/                # Adres yönetimi

@@ -13,3 +13,14 @@ def get_error_message(e):
             return str(e.detail)
         
     return str(e)
+
+def get_client_ip(request):
+    """Client IP for the payment provider.
+
+    X-Forwarded-For is only meaningful behind a reverse proxy that sets it;
+    otherwise REMOTE_ADDR is the real peer address.
+    """
+    forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+    if forwarded_for:
+        return forwarded_for.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR', '')

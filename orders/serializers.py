@@ -2,7 +2,7 @@ from rest_framework import serializers
 from .models import Order, OrderItem
 from products.serializers import OrderProductItemSerializer
 from addresses.serializers import AddressDetailsSerializer
-from payments.serializers import CardSerializer
+from payments.serializers import PaymentCardSerializer
 from drf_spectacular.utils import extend_schema_field
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -42,7 +42,7 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
 class OrderCreateRequestSerializer(serializers.Serializer):
     delivery_address_id = serializers.IntegerField()
     billing_address_id = serializers.IntegerField()
-    card_data = CardSerializer()
+    card_data = PaymentCardSerializer()
     coupon_code = serializers.CharField(required=False, allow_blank=True)
 
 class OrderCreateResponseSerializer(serializers.Serializer):

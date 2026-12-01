@@ -1,11 +1,12 @@
+from django.db.models import F
 from .models import Product
 from rest_framework.exceptions import NotFound, ValidationError
 
-def get_Product_or_404(product_id):
+def get_product_or_404(product_id):
     try:
         return Product.objects.get(pk=product_id)
     except Product.DoesNotExist:
-        raise NotFound('Category not found')
+        raise NotFound('Product not found')
 
 
 def check_product_stock(product, quantity):
@@ -13,11 +14,14 @@ def check_product_stock(product, quantity):
         raise ValidationError(f"Not enough stock for {product.name}. Available: {product.stock}, Requested: {quantity}")
     
 def decrease_product_stock(product, quantity):
-    if quantity > product.stock:
-        raise ValidationError(f"Cannot decrase stock by {quantity}. Only {product.stock} items available ")
-    
-    product.stock -= quantity
-    product.save()
+    """Atomically decrease stock in a single UPDATE.
+
+    The stock check lives in the WHERE clause, so two concurrent orders can
+    never both sell the last unit: the second UPDATE matches zero rows.
+    """
+    updated = Product.objects.filter(pk=product.pk, stock__gte=quantity).update(stock=F("stock") - quantity)
+    if updated == 0:
+        raise ValidationError(f"Not enough stock for {product.name}.")
 
 ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/pjpeg']
 ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png']

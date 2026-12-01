@@ -9,7 +9,7 @@ from django.conf import settings
 from core.paginations import StandardResultsSetPagination
 from .models import Product, ProductImage
 from .serializers import ProductSerializer, ProductListSerializer, ProductDetailsSerializer, ProductImageUploadSerializer, ProductImageSerializer
-from .services import get_Product_or_404
+from .services import get_product_or_404
 from .filters import ProductFilter
 
 @extend_schema(
@@ -67,7 +67,7 @@ class ProductImages(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         product_id = self.kwargs.get('pk')
-        product = get_Product_or_404(product_id)
+        product = get_product_or_404(product_id)
         serializer.save(product=product)
 
 @extend_schema(

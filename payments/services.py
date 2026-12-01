@@ -1,10 +1,12 @@
+import json
+import logging
+from decimal import Decimal
+
+import iyzipay
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
-from decimal import Decimal
-from products.services import decrease_product_stock
-import json
-import iyzipay
-from coupons.services import apply_coupon_discount, increment_coupon_usage
+
+logger = logging.getLogger(__name__)
 
 options = {
     'api_key': settings.IYZICO_API_KEY,
@@ -12,81 +14,85 @@ options = {
     'base_url': settings.IYZICO_BASE_URL,
 }
 
-def create_payment(user, order, card_data):
+TWO_PLACES = Decimal('0.01')
 
-    if order.total_price <= 0:
-        raise ValidationError({'error': 'Order total must be greater than zero.'})
-    
-    discount_amount = Decimal(0.00)
-    if order.coupon:
-        discount_amount = apply_coupon_discount(order, order.coupon)
 
-    total_items_price = sum(Decimal(item.price) * item.quantity for item in order.order_items.all())
+class PaymentError(ValidationError):
+    """The payment provider declined or rejected the payment."""
 
-    discount_ratio = (discount_amount / total_items_price) if total_items_price > 0 else Decimal('0')
+
+def _build_basket_items(order):
+    """Spread the order total (after any coupon discount) over the items.
+
+    iyzico requires the basket item prices to add up exactly to `price`, so
+    the last item absorbs the rounding remainder.
+    """
+    order_items = list(order.order_items.select_related('product__category'))
+    items_total = sum(item.price * item.quantity for item in order_items)
+    order_total = order.total_price.quantize(TWO_PLACES)
 
     basket_items = []
-    basket_total = Decimal('0.00')
-    
-    for item in order.order_items.all():
-        original_price = Decimal(item.price) * item.quantity
-        discount_price = (original_price * (1 - discount_ratio)).quantize(Decimal('0.01'))
+    allocated = Decimal('0.00')
+    for index, item in enumerate(order_items):
+        line_total = item.price * item.quantity
+        if index == len(order_items) - 1:
+            item_price = order_total - allocated
+        else:
+            item_price = (line_total * order_total / items_total).quantize(TWO_PLACES)
+        allocated += item_price
 
-        basket_total += discount_price
+        basket_items.append({
+            'id': str(item.id),
+            'name': item.product.name,
+            'category1': item.product.category.name if item.product.category else "",
+            'itemType': 'PHYSICAL',
+            'price': str(item_price),
+        })
+    return basket_items
 
-        basket_items.append(
-            {
-                'id': str(item.id),
-                'name': item.product.name,
-                'category1': item.product.category.name if item.product.category else "",
-                'itemType': 'PHYSICAL',
-                'price': str(discount_price)
-            }
-        )
 
-    order_total = Decimal(order.total_price).quantize(Decimal('0.01'))
+def _address_payload(address):
+    return {
+        'contactName': address.fullname,
+        'city': address.city.name,
+        'country': 'Turkey',
+        'address': address.address_line,
+        'zipCode': address.postal_code,
+    }
 
-    if basket_total != order_total:
-        raise ValidationError(f'Basket total ({basket_total}) does not match order total ({order_total})')
-    
+
+def create_payment(user, order, card_data, client_ip):
+    """Charge the card through iyzico.
+
+    Only reads from the database; it must be called outside any transaction,
+    and the caller is responsible for updating the order based on the result.
+    Raises PaymentError if the payment is not successful.
+    """
+    if order.total_price <= 0:
+        raise ValidationError({'error': 'Order total must be greater than zero.'})
+
     payment_card = {
-        'cardHolderName': card_data['cardHolderName'],
-        'cardNumber': card_data['cardNumber'],
-        'expireMonth': card_data['expireMonth'],
-        'expireYear': card_data['expireYear'],
+        'cardHolderName': card_data['card_name'],
+        'cardNumber': card_data['card_number'],
+        'expireMonth': f"{int(card_data['expiry_month']):02d}",
+        'expireYear': str(card_data['expiry_year']),
         'cvc': card_data['cvc'],
-        'registerCard': '0'
-    }   
+        'registerCard': '0',
+    }
 
+    delivery_address = order.delivery_address
     buyer = {
         'id': str(user.id),
-        'name': user.first_name if user.first_name else 'Ad', 
-        'surname': user.last_name if user.last_name else 'Soyad',
-        'gsmNumber': user.phone if hasattr(user,"phone") else "",
+        'name': user.first_name or 'Ad',
+        'surname': user.last_name or 'Soyad',
+        'gsmNumber': getattr(user, 'phone', ''),
         'email': user.email,
-        'identityNumber': '74300864791',
-        'registrationAddress': order.delivery_address.address_line if order.delivery_address else "",
-        'ip': '85.34.78.112',
-        'city': order.delivery_address.city.name if order.delivery_address and order.delivery_address.city else "",
+        'identityNumber': settings.IYZICO_BUYER_IDENTITY_NUMBER,
+        'registrationAddress': delivery_address.address_line,
+        'ip': client_ip,
+        'city': delivery_address.city.name,
         'country': 'Turkey',
     }
-
-    billingAddress = {
-        'contactName': order.billing_address.fullname if order.billing_address else "",
-        'city': order.billing_address.city.name if order.billing_address and order.billing_address.city else "",
-        'country': 'Turkey',
-        'address': order.billing_address.address_line if order.billing_address else "",
-        'zipCode': order.billing_address.postal_code if order.billing_address else "",
-    }
-
-    deliveryAddress = {
-        'contactName': order.delivery_address.fullname if order.delivery_address else "",
-        'city': order.delivery_address.city.name if order.delivery_address and order.delivery_address.city else "",
-        'country': 'Turkey',
-        'address': order.delivery_address.address_line if order.delivery_address else "",
-        'zipCode': order.delivery_address.postal_code if order.delivery_address else "",
-    }
-
 
     request = {
         'locale': 'tr',
@@ -100,30 +106,42 @@ def create_payment(user, order, card_data):
         'paymentGroup': 'PRODUCT',
         'paymentCard': payment_card,
         'buyer': buyer,
-        'shippingAddress': deliveryAddress,
-        'billingAddress': billingAddress,
-        'basketItems': basket_items
+        'shippingAddress': _address_payload(delivery_address),
+        'billingAddress': _address_payload(order.billing_address),
+        'basketItems': _build_basket_items(order),
     }
 
     payment = iyzipay.Payment().create(request, options)
-    result = json.loads(payment.read().decode('utf-8'))
+    payment_result = json.loads(payment.read().decode('utf-8'))
 
-    if result['status'] != 'success':
-        error_code = result.get('errorCode')
-        error_message = result.get('errorMessage','Payment Failed.')
+    if payment_result.get('status') != 'success':
+        error_code = payment_result.get('errorCode')
+        error_message = payment_result.get('errorMessage', 'Payment Failed.')
+        raise PaymentError(iyzico_error_messages(error_code, error_message))
 
-        error_description = iyzico_error_messages(error_code, error_message)
+    return payment_result
 
 
-        raise ValidationError(error_description)
-    
-    for item in order.order_items.all():
-        decrease_product_stock(item.product, item.quantity)
+def cancel_payment(order, payment_id, client_ip):
+    """Cancel (void) a successful payment. Returns True on success."""
+    request = {
+        'locale': 'tr',
+        'conversationId': str(order.id),
+        'paymentId': str(payment_id),
+        'ip': client_ip,
+    }
+    try:
+        cancel = iyzipay.Cancel().create(request, options)
+        cancel_result = json.loads(cancel.read().decode('utf-8'))
+    except Exception:
+        logger.exception("iyzico cancel request failed for order %s", order.id)
+        return False
 
-    if order.coupon:
-        increment_coupon_usage(order.coupon)
+    if cancel_result.get('status') != 'success':
+        logger.error("iyzico cancel rejected for order %s: %s", order.id, cancel_result.get('errorMessage'))
+        return False
+    return True
 
-    return result
 
 def iyzico_error_messages(error_code, default_message):
     errors = {

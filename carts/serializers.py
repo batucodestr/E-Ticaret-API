@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Card, CardItem
+from .models import Cart, CartItem
 from decimal import Decimal
 
 class EmptySerializer(serializers.Serializer):
@@ -22,7 +22,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     total_price = serializers.SerializerMethodField()
 
     class Meta:
-        model = CardItem
+        model = CartItem
         fields = [
             "id",
             "product_id",
@@ -50,7 +50,7 @@ class CartSerializer(serializers.ModelSerializer):
     user = serializers.CharField(source='user.username', read_only=True)
 
     class Meta:
-        model = Card
+        model = Cart
         fields = ['id','user','items','total_price']
 
     def get_total_price(self, obj) -> Decimal:
