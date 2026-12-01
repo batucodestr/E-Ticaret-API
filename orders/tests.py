@@ -143,6 +143,10 @@ class OrderCreateTests(OrderTestMixin, APITestCase):
         response = self.post_order()
 
         self.assertEqual(response.status_code, 201, response.data)
+        # Only our own fields; the raw iyzico response must not leak to the client.
+        self.assertEqual(set(response.data), {'order_id', 'status', 'total_price'})
+        self.assertEqual(response.data['status'], OrderStatus.PAID)
+        self.assertEqual(response.data['total_price'], '200.00')
         order = Order.objects.get(pk=response.data['order_id'])
         self.assertEqual(order.status, OrderStatus.PAID)
         self.assertEqual(order.payment_id, '12345678')
@@ -237,10 +241,83 @@ class OrderCreateTests(OrderTestMixin, APITestCase):
 
         response = self.post_order()
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 402)
         order = Order.objects.get()
         self.assertEqual(order.status, OrderStatus.FAILED)
         self.assert_cart_and_stock_untouched()
+
+    @patch('payments.services.iyzipay.Payment')
+    def test_payment_timeout_leaves_order_pending_and_logs(self, mock_payment):
+        mock_payment.return_value.create.side_effect = TimeoutError('iyzico did not answer')
+
+        with self.assertLogs('orders.services', level='CRITICAL'):
+            response = self.post_order()
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(Order.objects.get().status, OrderStatus.PENDING)
+        self.assert_cart_and_stock_untouched()
+
+    @patch('orders.services.decrease_product_stock', side_effect=RuntimeError('db connection lost'))
+    @patch('payments.services.iyzipay.Payment')
+    def test_unexpected_error_after_payment_is_logged(self, mock_payment, _mock_decrease):
+        iyzico_response(PAYMENT_SUCCESS)(mock_payment)
+
+        with self.assertLogs('orders.services', level='CRITICAL') as logs:
+            response = self.post_order()
+
+        self.assertEqual(response.status_code, 500)
+        self.assertIn('12345678', logs.output[0])
+        self.assertEqual(Order.objects.get().status, OrderStatus.PENDING)
+        self.assert_cart_and_stock_untouched()
+
+    # --- double submit / cart changes during payment ----------------------
+
+    @patch('payments.services.iyzipay.Payment')
+    def test_open_pending_order_blocks_second_checkout(self, mock_payment):
+        """Double click: the second request must not charge the card again."""
+        Order.objects.create(
+            user=self.user, delivery_address=self.address, billing_address=self.address,
+            total_price=200, status=OrderStatus.PENDING,
+        )
+
+        response = self.post_order()
+
+        self.assertEqual(response.status_code, 400)
+        mock_payment.assert_not_called()
+        self.assertEqual(Order.objects.count(), 1)
+        self.assert_cart_and_stock_untouched()
+
+    @patch('payments.services.iyzipay.Payment')
+    def test_stale_pending_order_does_not_block_checkout(self, mock_payment):
+        iyzico_response(PAYMENT_SUCCESS)(mock_payment)
+        stale = Order.objects.create(
+            user=self.user, delivery_address=self.address, billing_address=self.address,
+            total_price=200, status=OrderStatus.PENDING,
+        )
+        Order.objects.filter(pk=stale.pk).update(created_at=timezone.now() - timedelta(hours=1))
+
+        response = self.post_order()
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    @patch('payments.services.iyzipay.Payment')
+    def test_items_added_during_payment_stay_in_cart(self, mock_payment):
+        iyzico_response(PAYMENT_SUCCESS)(mock_payment)
+        mouse = Product.objects.create(
+            name='Mouse', price=Decimal('50.00'), stock=10, slug='mouse', category=self.product.category,
+        )
+        successful_response = mock_payment.return_value.create.return_value
+
+        def add_item_then_succeed(request, options):
+            CartItem.objects.create(cart=self.cart, product=mouse, quantity=1)
+            return successful_response
+
+        mock_payment.return_value.create.side_effect = add_item_then_succeed
+
+        response = self.post_order()
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(list(self.cart.items.values_list('product__name', flat=True)), ['Mouse'])
 
     @patch('payments.services.iyzipay.Payment')
     def test_failed_payment_does_not_count_coupon_usage(self, mock_payment):

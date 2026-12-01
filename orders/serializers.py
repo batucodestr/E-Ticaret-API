@@ -46,6 +46,6 @@ class OrderCreateRequestSerializer(serializers.Serializer):
     coupon_code = serializers.CharField(required=False, allow_blank=True)
 
 class OrderCreateResponseSerializer(serializers.Serializer):
-    message = serializers.CharField()
-    order_id = serializers.IntegerField()
-    payment = serializers.JSONField()
+    order_id = serializers.IntegerField(source='id')
+    status = serializers.CharField()
+    total_price = serializers.DecimalField(max_digits=10, decimal_places=2)

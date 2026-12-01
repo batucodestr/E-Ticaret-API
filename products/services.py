@@ -29,18 +29,18 @@ ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png']
 def validate_uploaded_file(file):
     import os
     
-    # Dosya uzantısını al ve küçük harfe çevir
+    # Normalise the file extension
     file_ext = os.path.splitext(file.name)[1].lower()
     
-    # Uzantı kontrolü
+    # Extension check
     if file_ext not in ALLOWED_EXTENSIONS:
         raise ValidationError(f'Unsupported file extension. Only JPG, JPEG and PNG files are allowed. Received: {file_ext}')
     
-    # Content type kontrolü (varsa)
+    # Content type check (if provided)
     if hasattr(file, 'content_type') and file.content_type:
         if file.content_type not in ALLOWED_IMAGE_TYPES:
             raise ValidationError(f'Unsupported file type. Only JPEG and PNG are allowed. Received: {file.content_type}')
     
-    # Dosya boyutu kontrolü
+    # File size check
     if file.size > 5 * 1024 * 1024:  # 5MB limit
         raise ValidationError('File size exceeds the limit of 5MB.')

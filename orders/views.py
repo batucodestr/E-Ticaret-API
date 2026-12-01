@@ -1,8 +1,9 @@
 from rest_framework import permissions, status, generics
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from carts.services import get_cart_or_create
+from payments.services import PaymentError
 from .services import create_order_from_cart
 from .serializers import OrderSerializer, OrderStatusUpdateSerializer, OrderCreateRequestSerializer, OrderCreateResponseSerializer
 from core.utils import get_error_message, get_client_ip
@@ -14,6 +15,8 @@ from .models import Order
     request=OrderCreateRequestSerializer,
     responses={
         201: OrderCreateResponseSerializer,
+        400: OpenApiResponse(description="Invalid request, empty cart, insufficient stock, invalid coupon or a payment already in progress."),
+        402: OpenApiResponse(description="Payment declined by the provider."),
     },
     tags=["Orders"]
 )
@@ -30,7 +33,7 @@ class OrderCreateView(generics.CreateAPIView):
         cart = get_cart_or_create(request.user)
 
         try:
-            order, payment_result = create_order_from_cart(
+            order, _payment_result = create_order_from_cart(
                 user=request.user,
                 cart=cart,
                 delivery_address_id=data['delivery_address_id'],
@@ -39,17 +42,14 @@ class OrderCreateView(generics.CreateAPIView):
                 client_ip=get_client_ip(request),
                 coupon_code=data.get('coupon_code'),
             )
+        except PaymentError as e:
+            return Response({'error': get_error_message(e)}, status=status.HTTP_402_PAYMENT_REQUIRED)
         except ValidationError as e:
             return Response({'error': get_error_message(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response(
-            {
-                'message': 'Order created successfully.',
-                'order_id': order.id,
-                'payment': payment_result
-            },
-            status=status.HTTP_201_CREATED
-        )
+        # Never forward the raw iyzico response: it contains the card BIN, last
+        # four digits, fraud status and internal basket details.
+        return Response(OrderCreateResponseSerializer(order).data, status=status.HTTP_201_CREATED)
 
 @extend_schema(
     summary="Kullanıcı Siparişlerini Listele",
